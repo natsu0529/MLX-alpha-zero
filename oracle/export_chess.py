@@ -14,6 +14,12 @@ from mac_alpha_zero.games import chess as batched
 from mac_alpha_zero.reference import chess as reference
 from mac_alpha_zero.stockfish import state_fens
 
+if not mx.metal.is_available():
+    # The batched chess rules are Metal kernels; the C++ tests that read these fixtures
+    # skip without them.
+    print("skipping the chess fixtures: they need Metal")
+    raise SystemExit(0)
+
 game = batched.Chess()
 
 KIWIPETE = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"

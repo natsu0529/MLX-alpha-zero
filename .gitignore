@@ -5,3 +5,5 @@ checkpoints/
 data/
 third_party/
 .DS_Store
+dist/
+.venv/

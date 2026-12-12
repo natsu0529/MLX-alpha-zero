@@ -15,11 +15,14 @@ import numpy as np
 from common import play_random, save
 from mlx.utils import tree_flatten, tree_unflatten
 
+import mac_alpha_zero
 from mac_alpha_zero.games.othello import Othello
 from mac_alpha_zero.network import AlphaZeroNet, network_evaluator
 from mac_alpha_zero.train import loss_fn, train_step
 
-RESEARCH = Path(__file__).resolve().parent.parent.parent / "mac-alpha-zero"
+# The research repository this runs in (`uv run --project`): its checkpoints are local
+# training results, not part of a fresh clone.
+RESEARCH = Path(mac_alpha_zero.__file__).resolve().parents[2]
 
 mx.set_default_device(mx.cpu)
 
@@ -144,10 +147,15 @@ arrays = {}
 metadata = {}
 othello_obs = play_random(Othello(), batch=6, plies=12, seed=1)["observe"][-1]
 chess_obs = (np.random.default_rng(2).uniform(0, 1, (4, 8, 8, 20)) < 0.1).astype(np.float32)
-for name, file, shape, actions, inputs in (
+CHECKPOINTS = (
     ("chess", "checkpoints/chess-chessbench.safetensors", (8, 8, 20), 4672, chess_obs),
     ("othello", "checkpoints/othello.safetensors", (8, 8, 2), 65, othello_obs),
-):
+)
+if missing := [file for _, file, *_ in CHECKPOINTS if not (RESEARCH / file).exists()]:
+    # The C++ tests that read this fixture skip without it.
+    print(f"skipping nn_checkpoints: {RESEARCH} has no {', '.join(missing)}")
+    raise SystemExit(0)
+for name, file, shape, actions, inputs in CHECKPOINTS:
     loaded = mx.load(str(RESEARCH / file))
     channels = loaded["stem.weight"].shape[0]
     blocks = len([k for k in loaded if k.endswith(".conv1.weight")])

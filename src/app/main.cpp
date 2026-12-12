@@ -22,8 +22,9 @@ commands:
   play chess|othello             play a checkpoint in the terminal
   uci                            run a chess checkpoint as a UCI engine
 
-Options follow the research repository's scripts (examples/train_*.py,
-examples/pretrain_chess.py, benchmarks/stockfish_match.py, benchmarks/edax_match.py).
+Options follow the scripts of the research repository, github.com/natsu0529/mac-alpha-zero
+(examples/train_*.py, examples/pretrain_chess.py, benchmarks/stockfish_match.py,
+benchmarks/edax_match.py). `maz --version` prints the version.
 )";
 
 }  // namespace
@@ -34,6 +35,10 @@ int main(int argc, char** argv) {
     return argc < 2 ? 2 : 0;
   }
   std::string command = argv[1];
+  if (command == "--version") {
+    std::cout << "maz " << MAZ_VERSION << std::endl;
+    return 0;
+  }
   try {
     if (command == "train") return train_command(argc, argv);
     if (command == "pretrain") return pretrain_command(argc, argv);

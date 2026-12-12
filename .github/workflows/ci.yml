@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # The research repository commit whose outputs the tests compare with.
+  RESEARCH_REF: d46107d4986e8a8281c006b90156214b2351b6f8
+
+jobs:
+  test:
+    # Apple Silicon runner. Hosted runners may not expose the Metal GPU: tests that need
+    # it skip, the rest run on the MLX CPU device. Speed is measured locally, not in CI.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: natsu0529/mac-alpha-zero
+          ref: ${{ env.RESEARCH_REF }}
+          path: research
+      - uses: astral-sh/setup-uv@v6
+      - run: brew install ninja
+      - name: Install the research repository's environment (MLX comes from it)
+        run: cd research && uv sync
+      - run: make fixtures RESEARCH=research
+      - run: make test RESEARCH=research

@@ -62,6 +62,8 @@ bool metal_available() { return mx::metal::is_available(); }
 int main(int argc, char** argv) {
   using namespace maz::test;
   std::string filter = argc > 1 ? argv[1] : "";
+  // Hosted CI runners may have no Metal GPU: run on the CPU there.
+  if (!metal_available()) maz::mx::set_default_device(maz::mx::Device::cpu);
   int passed = 0, failed = 0, skipped = 0;
   for (const auto& test : registry()) {
     if (!filter.empty() && std::string(test.name).find(filter) == std::string::npos) continue;
