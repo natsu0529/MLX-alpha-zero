@@ -11,9 +11,11 @@ make fixtures      # regenerate fixtures/ with the research repo's Python (uv ru
 make build         # cmake + ninja into build/
 make test          # ctest
 ./build/test_<module> [name-filter]
+make mlx           # only without ../mac-alpha-zero/.venv: MLX wheel into .venv/
+make dist          # dist/mlx-alpha-zero-<version>-macos-arm64.tar.gz (maz + the MLX library)
 ```
 
-MLX comes from the research repository's `.venv` (`python -m mlx --cmake-dir`), so both sides use the same MLX version (0.32.4).
+MLX comes from a Python environment (`python -m mlx --cmake-dir`): this repository's `.venv` if it exists, else the research repository's, so both sides use the same MLX version (0.32.4). CI (`.github/workflows/ci.yml`, macos-26) checks out the research repository at a pinned commit, writes the fixtures and runs the tests; update `RESEARCH_REF` there when an exporter needs newer research code. Releases: `docs/release.md`. The version is in `CMakeLists.txt`.
 
 ## Layout
 

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 set(CMAKE_OSX_DEPLOYMENT_TARGET 26.2 CACHE STRING "Same as the MLX wheel")
-project(mlx_alpha_zero LANGUAGES CXX OBJCXX)
+project(mlx_alpha_zero VERSION 0.1.0 LANGUAGES CXX OBJCXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,16 +12,22 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# MLX comes from the research repository's Python environment, so both sides run the
-# same MLX version when we compare them.
+# MLX comes from a Python environment that has the `mlx` wheel: this repository's .venv
+# (`make mlx`), else the research repository's, so both sides run the same MLX version
+# when we compare them.
 set(MAZ_RESEARCH_DIR "${CMAKE_SOURCE_DIR}/../mac-alpha-zero" CACHE PATH "Research repository (the oracle)")
-set(MAZ_PYTHON "${MAZ_RESEARCH_DIR}/.venv/bin/python" CACHE FILEPATH "Python with mlx installed")
+if(EXISTS "${CMAKE_SOURCE_DIR}/.venv/bin/python")
+  set(maz_default_python "${CMAKE_SOURCE_DIR}/.venv/bin/python")
+else()
+  set(maz_default_python "${MAZ_RESEARCH_DIR}/.venv/bin/python")
+endif()
+set(MAZ_PYTHON "${maz_default_python}" CACHE FILEPATH "Python with mlx installed")
 execute_process(
   COMMAND "${MAZ_PYTHON}" -m mlx --cmake-dir
   OUTPUT_VARIABLE MLX_ROOT OUTPUT_STRIP_TRAILING_WHITESPACE
   RESULT_VARIABLE mlx_found)
 if(NOT mlx_found EQUAL 0)
-  message(FATAL_ERROR "Could not run ${MAZ_PYTHON} -m mlx --cmake-dir. Run `uv sync` in ${MAZ_RESEARCH_DIR}.")
+  message(FATAL_ERROR "Could not run ${MAZ_PYTHON} -m mlx --cmake-dir. Run `make mlx`, or pass -DMAZ_PYTHON=<a Python with mlx installed>.")
 endif()
 list(APPEND CMAKE_PREFIX_PATH "${MLX_ROOT}")
 find_package(MLX CONFIG REQUIRED)
@@ -78,4 +84,5 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/src/app")
   file(GLOB app_sources CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/app/*.cpp")
   add_executable(maz ${app_sources})
   target_link_libraries(maz PRIVATE maz_training)
+  target_compile_definitions(maz PRIVATE MAZ_VERSION="${PROJECT_VERSION}")
 endif()
