@@ -7,6 +7,19 @@ AlphaZero-style self-play training in C++ on [MLX](https://github.com/ml-explore
 
 `maz` is one command-line program that trains, measures and plays Connect4, Othello and chess. It is the C++ port of the research repository [mac-alpha-zero](https://github.com/natsu0529/mac-alpha-zero) (Python + MLX), which stays the place for experiments and is the correctness oracle: every module here is tested against outputs of the research code.
 
+## Play it
+
+On an Apple Silicon Mac with macOS 26.2 or later, download the [v0.1.0 release](https://github.com/natsu0529/MLX-alpha-zero/releases/tag/v0.1.0) (78 MB, MLX included) and its chess weights (4.3 MB):
+
+```sh
+curl -LO https://github.com/natsu0529/MLX-alpha-zero/releases/download/v0.1.0/mlx-alpha-zero-0.1.0-macos-arm64.tar.gz
+curl -LO https://github.com/natsu0529/MLX-alpha-zero/releases/download/v0.1.0/chess.safetensors
+tar -xzf mlx-alpha-zero-0.1.0-macos-arm64.tar.gz
+mlx-alpha-zero-0.1.0-macos-arm64/bin/maz play chess --checkpoint chess.safetensors
+```
+
+`maz uci --checkpoint chess.safetensors` runs the same network as an engine for UCI GUIs. The weights are the ones measured below, trained on ChessBench by Google DeepMind (CC BY 4.0). The release page has the checksums.
+
 ## One night of chess training
 
 `scripts/overnight.sh` on an M5 with 24 GB, December 12, 2026: 6 hours of supervised pretraining on [ChessBench](https://github.com/google-deepmind/searchless_chess), then 2 hours of Gumbel self-play, for a ResNet with 6 blocks of 64 channels (4.3 MB of weights). Scores are from 128 games per cell with a 128-simulation search against Stockfish limited to an Elo level at 100 ms per move. One run.
