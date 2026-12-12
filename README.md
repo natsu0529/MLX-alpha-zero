@@ -55,10 +55,88 @@ What the measurements say:
 - **A transformer uses the GPU better.** Six layers of width 128 over the 64 squares ran at about 3.2 TFLOPS in float16 (13 ms for a batch of 256), against about 1.3 TFLOPS for the convolutions. Whether it is stronger per GPU-hour has to be tested in the research repository.
 - **The descent kernel uses one GPU thread per tree,** and that thread scans all 4,672 actions at every level.
 
-Candidates, roughly in order of expected gain:
+Correction: the 14–15% listed as "tree descent kernel" was mostly the Gumbel root action, about thirty MLX operations over (B, 4,672) arrays that were evaluated together with the kernel. The descent kernel itself took 4%.
 
-1. **Faster network.** Either a Metal convolution kernel built for 8×8 boards, or a transformer.
-2. **Faster descent.** One SIMD group per tree instead of one thread.
-3. **Trees that store only the legal moves** (at most 218 in chess, about 35 on average) instead of all 4,672. This shrinks the prior array from 158 MB per search and the descent scans. The replay buffer's policy targets can be compressed the same way.
-4. **One rules kernel call** for the legal mask, terminal check and observation.
-# MLX-alpha-zero
+## Speedups (December 10, 2026, M5)
+
+Same search as above: 256 chess positions, 32 simulations, 64×6 network. Times are the best of three runs of five searches on a quiet machine.
+
+| Change | Search time |
+|---|---:|
+| Start (MLX network, one GPU thread per tree) | 311 ms |
+| Network through MPSGraph in float32 | 231 ms |
+| Network through MPSGraph in float16 | 171 ms |
+| Gumbel root action as one Metal kernel, and 32 GPU threads per tree in the descent | 120 ms |
+
+Three minutes of chess self-play (256 games, no training) went from 1.75 to 5.91 games per second. With the MLX network and the new kernels it was 2.51. Each is one run.
+
+- **MPSGraph for inference** (`src/nn/mps_net.mm`, `--inference auto|mlx|mps32|mps16`). A forward pass over 256 positions takes 2.2 ms in float16 and 4.0 ms in float32, against 7.2 ms in MLX. MLX's `conv2d` gains nothing from float16 for 64 channels: by its source (v0.32.4), a 64-channel 3×3 convolution takes neither the Winograd path nor the M5 matmul path. The float32 MPSGraph output matches MLX on the CPU to 1e-4; float16 picks the same top move on 99.6% of positions. Training stays in MLX, and the weights are copied after each training phase (about 50 ms).
+- **Gumbel root action kernel** (`kernels::gumbel_root_action`). On 256 chess positions at plies 4, 30 and 80, with and without noise, the search gave the same visit counts with and without the kernels.
+- **Descent with 32 threads per tree.** 14.6 ms to 6.9 ms per search, same result.
+- **One rules kernel call** for the legal mask and the terminal check (`BatchedGame::legal_and_terminal`). No measurable change (117 ms either way, best of three on a quiet machine); kept because it is one call less.
+
+Tried and dropped: compiling the root action with `mx::compile` made the search slower (172 ms to 223 ms).
+
+After these changes the network is still about 60% of a search (2.2 ms of each 3.7 ms simulation). Wider networks use the GPU better in MPSGraph: 13 convolutions on 256 positions reach 5.9 TFLOPS at 64 channels, 9.4 at 128 and 11.3 at 256 (float16).
+
+## Training speed (December 10–11, 2026, M5)
+
+Other programs were using the machine during these measurements, so the times are only comparable within one row, and the training comparisons use the same number of steps instead of the same time (`maz pretrain --steps`).
+
+- **Reading batches.** Random rows of the 3 GB ChessBench files cost one page fault each; reading a batch of 512 took 151 ms, as long as its gradient step. Asking the system for the next batch's pages one step ahead (`NpzFile::prefetch`) brought it to 8.5 ms. The batches are the same.
+- **Gradients through MPSGraph** (`src/nn/mps_grad.mm`, `maz pretrain --gradients mlx|mps32|mps16`). Loss and gradients for 512 positions of the 64×6 network took 248 ms in MLX, 176 ms in MPSGraph float32 and 92 ms with float16 activations in one measurement, and 183, 200 and 125 ms in another. The float32 gradients match MLX's (cosine 0.999994); with float16 the cosine is 0.997. Training and pretraining use float16 activations with BatchNorm in float32 by default (`--gradients auto`).
+- **Tried and dropped:** a convolution whose weight gradient is one matmul over im2col patches. Same gradients, no faster.
+
+Held-out results after 6,000 steps of batch 512 from the same batches (64×6 unless noted):
+
+| Run | Move accuracy | Policy loss | Value MSE |
+|---|---:|---:|---:|
+| MLX gradients | 0.2837 | 2.7645 | 0.0720 |
+| MPSGraph float32 | 0.2809 | 2.7871 | 0.0733 |
+| MPSGraph float16, BatchNorm in float16 too | 0.2757 | 2.8263 | 0.0738 |
+| MPSGraph float16, BatchNorm in float32 (the default now) | 0.2893 | 2.7640 | 0.0750 |
+| MLX gradients, 64×12 | 0.2873 | 2.7508 | 0.0703 |
+| MLX gradients, 96×10 | 0.3016 | 2.6999 | 0.0675 |
+| MPSGraph float16 gradients, 128×6 | 0.2947 | 2.7380 | 0.0685 |
+
+At 3 million positions the four sizes are within 0.065 nats of each other; an overnight run sees a hundred times more, so this does not decide the size. What it does show: depth alone (64×12) gained 0.014 nats for 1.5 times the inference time, and the 128×6 run with MPSGraph gradients took 16.7 minutes on the busy machine, less than the 64×6 run with MLX gradients (20.2 minutes) and far less than 96×10 with MLX (63.5 minutes).
+
+## Network size at equal time (December 11, 2026, M5, quiet machine)
+
+`scripts/overnight_arch.sh`: 60 minutes of ChessBench pretraining per size with MPSGraph gradients, then 128 games per cell at about the same search time (64×6 gets twice the simulations of the wider networks). One run each.
+
+| | 64×6 | 96×10 | 128×6 |
+|---|---:|---:|---:|
+| Training steps in 60 minutes (batch 512) | 88,674 | 29,998 | 33,842 |
+| Held-out move accuracy | 0.4125 | 0.4025 | 0.3981 |
+| Held-out policy loss | 1.9225 | 2.0370 | 2.0347 |
+| Held-out value MSE | 0.0410 | 0.0446 | 0.0438 |
+| Search vs Stockfish 1600 (64 / 32 / 32 simulations) | 0.328 | 0.207 | 0.152 |
+| Against 64×6 with 64 simulations, using 32 | – | 0.285 | 0.293 |
+
+64×6 wins at this budget: it trains three times as many steps per hour and searches twice as much per move. With 32 simulations it scored 0.234 against Stockfish 1600, still above both wider networks. The wider networks may catch up over a longer pretraining; that is not measured.
+
+Speed on the quiet machine: 600 pretraining steps (with the evaluations before and after) took 77 s with MLX gradients and 22 s with MPSGraph float16 gradients. Chess self-play with 64×6 ran at 9.97 games per second (256 games, 32 simulations, 3 minutes), against 1.75 before the speedups and 2.00 in the research repository.
+
+## The overnight run (December 12, 2026, M5)
+
+`scripts/overnight.sh`: 8 hours of training for 64×6 — 6 hours of ChessBench pretraining (543,112 steps of 512 positions), then 2 hours of self-play (56,619 games at 11.7 games per second) with half of every batch from ChessBench. 128 games per cell, 128-simulation Gumbel search, Stockfish at 100 ms per move. One run.
+
+| Weights | vs Stockfish 1320 | vs Stockfish 1600 | vs Stockfish 2000 |
+|---|---:|---:|---:|
+| After pretraining (6 hours) | 0.820 | 0.559 | 0.336 |
+| After self-play (8 hours in all) | 0.977 | 0.801 | 0.477 |
+
+- The number to beat was 0.550 against Stockfish 1600, from 8 hours of pretraining in the research repository. Six hours of pretraining here reach the same (0.559), and the two hours of self-play add 0.24.
+- Against the pretrained weights, the self-play weights scored 0.602 (46 wins, 62 draws, 20 losses).
+- Without search the network scored 0.164 against Stockfish 1600 (0.141 after pretraining).
+- Pretraining ended at 0.4615 held-out move accuracy, policy loss 1.713 and value MSE 0.0308. It was still improving slowly when the cosine schedule ended.
+- During self-play, the 32-simulation score against Stockfish 1600 (64 games) went 0.359, 0.453, 0.477, 0.523, 0.539, 0.477, 0.594: noisy, with no clear plateau inside two hours.
+
+The weights are trained on ChessBench (DeepMind, CC BY 4.0).
+
+Still open:
+
+1. **Trees that store only the legal moves** (at most 218 in chess) instead of all 4,672. Writing priors and legal moves is now about 12% of a search when synced.
+2. **Observation as a kernel**, and keeping the MPSGraph input and output on the GPU instead of copying through host memory.
+3. **A wider or different network** at the same time per position. That is a research question for `../mac-alpha-zero`.

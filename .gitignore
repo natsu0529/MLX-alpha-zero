@@ -1,0 +1,7 @@
+build/
+build-*/
+fixtures/
+checkpoints/
+data/
+third_party/
+.DS_Store

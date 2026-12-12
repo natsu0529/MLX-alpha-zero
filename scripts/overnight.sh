@@ -1,0 +1,42 @@
+#!/bin/bash
+# The overnight run: 8 hours of training on ChessBench and self-play, then matches against
+# Stockfish. Run on a quiet machine:
+#   tmux new -s night 'caffeinate -dims scripts/overnight.sh'
+# About 10 hours with the evaluations. Everything goes to checkpoints/overnight/ (run.log).
+# ChessBench is CC BY 4.0: credit it wherever these weights go.
+set -u
+cd "$(dirname "$0")/.."
+DATA=${DATA:-../mac-alpha-zero/data/chessbench}
+OUT=${OUT:-checkpoints/overnight}
+PRETRAIN_MINUTES=${PRETRAIN_MINUTES:-360}
+SELFPLAY_MINUTES=${SELFPLAY_MINUTES:-120}
+GAMES=${GAMES:-128}
+EVAL_EVERY=${EVAL_EVERY:-400}
+mkdir -p "$OUT"
+exec > >(tee -a "$OUT/run.log") 2>&1
+
+echo "=== $(date) start: $PRETRAIN_MINUTES minutes of pretraining, $SELFPLAY_MINUTES of self-play; busiest programs:"
+ps -Ao %cpu,comm -r | head -6
+
+echo "=== $(date) pretrain 64x6 on ChessBench"
+./build/maz pretrain "$DATA/train-policy.npz" "$DATA/train-value.npz" \
+  --held-out "$DATA/test-policy.npz" "$DATA/test-value.npz" \
+  --channels 64 --blocks 6 --minutes "$PRETRAIN_MINUTES" --eval-every-minutes 30 \
+  --checkpoint "$OUT/pretrained.safetensors" || exit 1
+
+echo "=== $(date) self-play from the pretrained weights, half of each batch from ChessBench"
+./build/maz train chess --minutes "$SELFPLAY_MINUTES" --init-weights "$OUT/pretrained.safetensors" \
+  --anchor-data "$DATA/train-policy.npz" "$DATA/train-value.npz" \
+  --eval-every "$EVAL_EVERY" --save-eval-weights --checkpoint "$OUT/chess.safetensors" || exit 1
+
+# The earlier 8-hour pretraining in the research repository scored 0.550 against
+# Stockfish 1600 with 128 simulations; these are the numbers to compare with it.
+for weights in pretrained chess; do
+  echo "=== $(date) $weights against Stockfish"
+  ./build/maz match chess --checkpoint "$OUT/$weights.safetensors" --simulations 128 \
+    --levels 1320 1600 2000 --games "$GAMES"
+done
+echo "=== $(date) self-play weights against the pretrained weights, 128 simulations each"
+./build/maz match chess --checkpoint "$OUT/chess.safetensors" --simulations 128 --no-policy \
+  --opponent "$OUT/pretrained.safetensors" --opponent-simulations 128 --games "$GAMES"
+echo "=== $(date) done"
