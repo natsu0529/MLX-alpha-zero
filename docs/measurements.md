@@ -107,6 +107,47 @@ Speed on the quiet machine: 600 pretraining steps (with the evaluations before a
 
 The weights are trained on ChessBench (DeepMind, CC BY 4.0).
 
+## Four hours of each (December 12–13, 2026, M5)
+
+The same script with `PRETRAIN_MINUTES=240 SELFPLAY_MINUTES=240`: 370,331 pretraining steps, then 114,132 self-play games at 11.85 games per second. Same matches as above. One run.
+
+| Weights | vs Stockfish 1320 | vs Stockfish 1600 | vs Stockfish 2000 |
+|---|---:|---:|---:|
+| After pretraining (4 hours) | 0.840 | 0.582 | 0.344 |
+| After self-play (8 hours in all) | 0.977 | 0.723 | 0.418 |
+| For comparison: 6 hours + 2 hours | 0.977 | 0.801 | 0.477 |
+
+- **More self-play did not help.** 4 + 4 scored 0.078 and 0.059 below 6 + 2 against Stockfish 1600 and 2000. With 128 games per cell that is about 1.4 standard errors, so the two splits are not told apart; what the run rules out is a clear gain from doubling the self-play.
+- **Self-play stops gaining within the first hour.** The 32-simulation score against Stockfish 1600 (64 games per point) went from 0.438 to 0.539 in the first 24 minutes and then stayed between 0.52 and 0.63 for the remaining 3.6 hours. Against the start weights it stayed between 0.50 and 0.67 throughout.
+- **Pretraining stops paying in match score before 4 hours.** Four hours gave 0.582 against Stockfish 1600 and six gave 0.559, although held-out move accuracy still rose (0.4531 to 0.4615).
+- Draws against Stockfish 1600 fell from 69 to 7 after self-play, as in the first run (81 to 3).
+- Against its own pretrained weights the self-play network scored 0.586 (0.602 in the first run).
+
+Both phases flatten inside the 8 hours for the 64×6 network, so more time in either is not what limits it. The run-to-run spread of one setting is still unmeasured.
+
+## A larger network over the whole night (December 13, 2026, M5)
+
+The same script with `CHANNELS=96 BLOCKS=10 SIMULATIONS="128 64"`: 6 hours of pretraining (204,424 steps, against 543,112 for 64×6), then 2 hours of self-play (25,786 games at 6.03 games per second, against 56,619 at 11.7). 128 games per cell against Stockfish. One run.
+
+| Weights | Search | vs Stockfish 1320 | vs Stockfish 1600 | vs Stockfish 2000 |
+|---|---|---:|---:|---:|
+| 64×6, 6 + 2 hours (v0.1.0) | 128 simulations | 0.977 | 0.801 | 0.477 |
+| 96×10, 6 + 2 hours | 128 simulations | 0.992 | 0.836 | 0.535 |
+| 96×10, 6 + 2 hours | 64 simulations | 0.957 | 0.758 | 0.484 |
+| 96×10, pretraining only | 128 simulations | 0.781 | 0.609 | 0.461 |
+| 64×6, pretraining only | 128 simulations | 0.820 | 0.559 | 0.336 |
+
+Against Stockfish the two sizes are within the noise of 128 games. Played against each other over 256 games, they are not:
+
+| 96×10 against 64×6 with 128 simulations | Score of 96×10 |
+|---|---:|
+| 64 simulations (about the same time per move) | 0.377 (60 wins, 73 draws, 123 losses) |
+| 128 simulations (about twice the time per move) | 0.572 (109 wins, 75 draws, 72 losses) |
+
+- **The larger network is better, and not by enough.** After six hours it is ahead on held-out data (move accuracy 0.4709 against 0.4615, policy loss 1.660 against 1.713, value MSE 0.0278 against 0.0308) and without search (0.141 against 0.047 against Stockfish 2000, 0.242 against 0.164 against Stockfish 1600). With the same number of simulations it beats 64×6. With the same time per move it loses clearly, because it searches half as much.
+- **Self-play did not make it stronger against itself.** The self-play weights scored 0.500 against their own pretrained weights (23 wins, 82 draws, 23 losses), while their score against Stockfish 1600 rose from 0.609 to 0.836 and the draws there fell from 78 to 6. For 64×6 the same match gave 0.602 and 0.586. So part of what self-play adds against Stockfish is a style that Stockfish at these levels handles badly, not strength.
+- 64×6 stays the network to release.
+
 Still open:
 
 1. **Trees that store only the legal moves** (at most 218 in chess) instead of all 4,672. Writing priors and legal moves is now about 12% of a search when synced.

@@ -10,22 +10,27 @@ DATA=${DATA:-../mac-alpha-zero/data/chessbench}
 OUT=${OUT:-checkpoints/overnight}
 PRETRAIN_MINUTES=${PRETRAIN_MINUTES:-360}
 SELFPLAY_MINUTES=${SELFPLAY_MINUTES:-120}
+CHANNELS=${CHANNELS:-64}
+BLOCKS=${BLOCKS:-6}
+# Simulation counts of the final matches, e.g. "128 64" to also measure a larger network
+# at about the search time of 64x6 with 128.
+SIMULATIONS=${SIMULATIONS:-128}
 GAMES=${GAMES:-128}
 EVAL_EVERY=${EVAL_EVERY:-400}
 mkdir -p "$OUT"
 exec > >(tee -a "$OUT/run.log") 2>&1
 
-echo "=== $(date) start: $PRETRAIN_MINUTES minutes of pretraining, $SELFPLAY_MINUTES of self-play; busiest programs:"
+echo "=== $(date) start: ${CHANNELS}x$BLOCKS, $PRETRAIN_MINUTES minutes of pretraining, $SELFPLAY_MINUTES of self-play; busiest programs:"
 ps -Ao %cpu,comm -r | head -6
 
-echo "=== $(date) pretrain 64x6 on ChessBench"
+echo "=== $(date) pretrain ${CHANNELS}x$BLOCKS on ChessBench"
 ./build/maz pretrain "$DATA/train-policy.npz" "$DATA/train-value.npz" \
   --held-out "$DATA/test-policy.npz" "$DATA/test-value.npz" \
-  --channels 64 --blocks 6 --minutes "$PRETRAIN_MINUTES" --eval-every-minutes 30 \
+  --channels "$CHANNELS" --blocks "$BLOCKS" --minutes "$PRETRAIN_MINUTES" --eval-every-minutes 30 \
   --checkpoint "$OUT/pretrained.safetensors" || exit 1
 
 echo "=== $(date) self-play from the pretrained weights, half of each batch from ChessBench"
-./build/maz train chess --minutes "$SELFPLAY_MINUTES" --init-weights "$OUT/pretrained.safetensors" \
+./build/maz train chess --channels "$CHANNELS" --blocks "$BLOCKS" --minutes "$SELFPLAY_MINUTES" --init-weights "$OUT/pretrained.safetensors" \
   --anchor-data "$DATA/train-policy.npz" "$DATA/train-value.npz" \
   --eval-every "$EVAL_EVERY" --save-eval-weights --checkpoint "$OUT/chess.safetensors" || exit 1
 
@@ -33,7 +38,7 @@ echo "=== $(date) self-play from the pretrained weights, half of each batch from
 # Stockfish 1600 with 128 simulations; these are the numbers to compare with it.
 for weights in pretrained chess; do
   echo "=== $(date) $weights against Stockfish"
-  ./build/maz match chess --checkpoint "$OUT/$weights.safetensors" --simulations 128 \
+  ./build/maz match chess --checkpoint "$OUT/$weights.safetensors" --simulations $SIMULATIONS \
     --levels 1320 1600 2000 --games "$GAMES"
 done
 echo "=== $(date) self-play weights against the pretrained weights, 128 simulations each"
