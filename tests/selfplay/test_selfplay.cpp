@@ -24,6 +24,18 @@ TEST(play_match_matches_oracle) {
   CHECK_ARRAY_EQ(host_array(results, {32}), f.array("match.results"));
 }
 
+TEST(play_match_returns_the_final_positions) {
+  Connect4 game;
+  State end;
+  auto results = play_match(game, random_agent(game, 1), random_agent(game, 2), 32, std::nullopt, &end);
+  auto same = play_match(game, random_agent(game, 1), random_agent(game, 2), 32);
+  CHECK(results == same);
+  auto [done, value] = game.terminal(end);
+  CHECK(mx::all(done).item<bool>());
+  // The value is for the player to move in the final position, so it is never a win.
+  CHECK(mx::all(mx::less_equal(value, mx::array(0.0f))).item<bool>());
+}
+
 TEST(random_openings_and_evaluate_match_oracle) {
   test::Fixture f("selfplay_connect4");
   Connect4 game;

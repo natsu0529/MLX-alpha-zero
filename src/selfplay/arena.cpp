@@ -8,7 +8,7 @@
 namespace maz {
 
 std::vector<float> play_match(const BatchedGame& game, const Agent& first, const Agent& second,
-                              int num_games, const std::optional<State>& start) {
+                              int num_games, const std::optional<State>& start, State* end) {
   State fresh = game.init(num_games);
   State state = start ? *start : fresh;
   std::vector<float> results(num_games, 0.0f);
@@ -36,6 +36,8 @@ std::vector<float> play_match(const BatchedGame& game, const Agent& first, const
       }
     }
   }
+  // A finished game's row no longer changes, so `state` holds every final position.
+  if (end) *end = state;
   return results;
 }
 

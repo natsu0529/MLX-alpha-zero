@@ -187,6 +187,54 @@ int pretrain_command(int argc, char** argv) {
   return 0;
 }
 
+namespace {
+
+// How the drawn games of a chess match ended, read from their final positions.
+struct DrawCounts {
+  int repetition = 0, fifty = 0, insufficient = 0, stalemate = 0;
+  // Draws by repetition or the 50-move rule with the agent at least a minor piece up.
+  int agent_ahead = 0;
+};
+
+// `agent_sign[i]` is +1 where the agent played White in game i. A draw counts under the
+// first rule that holds, in the order of the fields; stalemate is what is left.
+void count_draws(const State& end, const std::vector<float>& results, const std::vector<int>& agent_sign,
+                 DrawCounts& counts) {
+  auto board = mx::astype(end.at("board"), mx::int32);
+  auto halfmove = mx::astype(end.at("halfmove"), mx::int32);
+  auto repetitions = mx::astype(end.at("repetitions"), mx::int32);
+  mx::eval(board, halfmove, repetitions);
+  static const int kValue[7] = {0, 1, 3, 3, 5, 9, 0};
+  for (size_t i = 0; i < results.size(); ++i) {
+    if (results[i] != 0) continue;
+    const int* squares = board.data<int32_t>() + i * 64;
+    int material = 0, pieces = 0, knights = 0, light = 0, dark = 0, others = 0;
+    for (int s = 0; s < 64; ++s) {
+      int kind = std::abs(squares[s]);
+      material += (squares[s] > 0 ? 1 : -1) * kValue[kind];
+      if (kind == 0 || kind == 6) continue;
+      ++pieces;
+      if (kind == 3) ((((s >> 3) + (s & 7)) & 1) ? light : dark)++;
+      else if (kind == 2) ++knights;
+      else ++others;
+    }
+    bool claimed = true;
+    if (repetitions.data<int32_t>()[i] >= 2) ++counts.repetition;
+    else if (halfmove.data<int32_t>()[i] >= 100) ++counts.fifty;
+    else claimed = false;
+    if (claimed) {
+      if (material * agent_sign[i] >= 3) ++counts.agent_ahead;
+    } else if (pieces == 0 || (pieces == 1 && others == 0) ||
+               (others == 0 && knights == 0 && (light == 0 || dark == 0))) {
+      ++counts.insufficient;
+    } else {
+      ++counts.stalemate;
+    }
+  }
+}
+
+}  // namespace
+
 int match_command(int argc, char** argv) {
   if (argc < 3) throw UsageError("match chess|othello --checkpoint W [options]");
   std::string name = argv[2];
@@ -205,10 +253,13 @@ int match_command(int argc, char** argv) {
   std::unique_ptr<NetEvaluator> opponent_inference;
   std::vector<std::pair<std::string, std::function<Agent()>>> opponents;
   int opening_plies;
+  // Chess only: also print how the drawn games ended.
+  bool endings = false;
   std::string header;
   if (name == "chess") {
     auto levels = a.integers("levels", {1320, 1600, 2000});
     opening_plies = a.integer("opening-plies", 4);
+    endings = a.flag("endings");
     int movetime = a.integer("movetime-ms", 100);
     int processes = a.integer("processes", 8);
     game = std::make_unique<Chess>();
@@ -259,7 +310,29 @@ int match_command(int argc, char** argv) {
   for (const auto& [agent_name, agent] : agents) {
     for (const auto& [opponent_name, make] : opponents) {
       auto began = std::chrono::steady_clock::now();
-      auto result = evaluate(*game, agent, make(), games, start);
+      MatchResult result;
+      DrawCounts draws;
+      if (endings) {
+        // `evaluate`, keeping the final positions. The agent has the colour to move at
+        // the start in the first half and the other colour in the second.
+        auto opponent = make();
+        auto to_move = mx::astype(start.at("player"), mx::int32);
+        mx::eval(to_move);
+        std::vector<int> sign(to_move.data<int32_t>(), to_move.data<int32_t>() + games / 2);
+        for (int half = 0; half < 2; ++half) {
+          State end;
+          auto scores = half == 0 ? play_match(*game, agent, opponent, games / 2, start, &end)
+                                  : play_match(*game, opponent, agent, games / 2, start, &end);
+          for (float& r : scores) {
+            if (half == 1) r = -r;
+            (r > 0 ? result.wins : r == 0 ? result.draws : result.losses)++;
+          }
+          count_draws(end, scores, sign, draws);
+          for (int& s : sign) s = -s;
+        }
+      } else {
+        result = evaluate(*game, agent, make(), games, start);
+      }
       double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
       bool stockfish = opponent_name.rfind("Stockfish ", 0) == 0;
       int level = stockfish ? std::stoi(opponent_name.substr(opponent_name.rfind(' ') + 1)) : 0;
@@ -269,6 +342,12 @@ int match_command(int argc, char** argv) {
                     result.losses, stockfish ? performance(level, result.score()).c_str() : "-",
                     seconds);
       std::cout << line << std::endl;
+      if (endings)
+        std::cout << "  draws: " << draws.repetition << " by repetition and " << draws.fifty
+                  << " by the 50-move rule (the network was at least a piece up in "
+                  << draws.agent_ahead << " of those " << draws.repetition + draws.fifty << "), "
+                  << draws.insufficient << " insufficient material, " << draws.stalemate
+                  << " stalemate" << std::endl;
     }
   }
   return 0;

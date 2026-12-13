@@ -148,6 +148,52 @@ Against Stockfish the two sizes are within the noise of 128 games. Played agains
 - **Self-play did not make it stronger against itself.** The self-play weights scored 0.500 against their own pretrained weights (23 wins, 82 draws, 23 losses), while their score against Stockfish 1600 rose from 0.609 to 0.836 and the draws there fell from 78 to 6. For 64×6 the same match gave 0.602 and 0.586. So part of what self-play adds against Stockfish is a style that Stockfish at these levels handles badly, not strength.
 - 64×6 stays the network to release.
 
+## What self-play changes (December 14, 2026)
+
+The weights of the three nights above, before and after their self-play phase, measured without Stockfish's Elo levels. No training.
+
+Held-out ChessBench data (`maz pretrain --init-weights W --steps 1 --learning-rate 1e-12`, the row before the step):
+
+| Run | Weights | Move accuracy | Policy loss | Value MSE |
+|---|---|---:|---:|---:|
+| 64×6, 6 + 2 | pretrained | 0.4615 | 1.713 | 0.0308 |
+| | after self-play | 0.4412 | 1.818 | 0.0384 |
+| 64×6, 4 + 4 | pretrained | 0.4531 | 1.743 | 0.0321 |
+| | after self-play | 0.4296 | 1.851 | 0.0416 |
+| 96×10, 6 + 2 | pretrained | 0.4709 | 1.660 | 0.0278 |
+| | after self-play | 0.4504 | 1.761 | 0.0381 |
+
+Move quality by Stockfish 16's win probabilities on 4,096 ChessBench test positions (the research repository's `benchmarks/chessbench_moves.py`): regret is the mean win probability lost against the best move, a blunder loses at least 0.2.
+
+| Weights | Search | Accuracy | Regret | Blunders |
+|---|---|---:|---:|---:|
+| 64×6 pretrained | none / 32 / 128 simulations | 0.474 / 0.506 / 0.539 | 0.0319 / 0.0192 / 0.0148 | 0.034 / 0.013 / 0.006 |
+| 64×6 after self-play | none / 32 / 128 | 0.458 / 0.501 / 0.521 | 0.0327 / 0.0196 / 0.0157 | 0.036 / 0.012 / 0.008 |
+| 96×10 pretrained | none / 32 / 128 | 0.483 / 0.523 / 0.539 | 0.0283 / 0.0173 / 0.0141 | 0.029 / 0.010 / 0.005 |
+| 96×10 after self-play | none / 32 / 128 | 0.477 / 0.505 / 0.526 | 0.0281 / 0.0188 / 0.0152 | 0.029 / 0.010 / 0.006 |
+
+Self-play weights against their own pretrained weights, 128 simulations each:
+
+| Run | Games | Score | Elo difference |
+|---|---:|---:|---:|
+| 64×6, 6 + 2 | 512 | 0.571 (150 wins, 285 draws, 77 losses) | about +50 |
+| 64×6, 4 + 4 | 512 | 0.561 (156 wins, 262 draws, 94 losses) | about +43 |
+| 96×10, 6 + 2 | 128 | 0.500 (23 wins, 82 draws, 23 losses) | 0 |
+
+- **Self-play does not improve the moves on ChessBench positions.** With the anchor in every batch the network still moves away from ChessBench (0.10 nats of policy loss, a quarter more value error), and its moves on those positions are the same or slightly worse by Stockfish 16's judgement.
+- **Against its own start the 64×6 network gains about 50 Elo,** five standard errors over 512 games, in both runs.
+- **Against Stockfish 1600 it gains about 200 Elo** (0.559 to 0.801). Most of that gain is wins in games that the pretrained network drew (81 draws before, 3 after).
+- **Those draws were won games.** `maz match chess --endings` reads how each drawn game ended from its final position. Against Stockfish 1600 over 128 games with 128 simulations:
+
+  | Weights (64×6, 6 + 2) | Score | Draws | By repetition | By the 50-move rule | Network at least a piece up | Other |
+  |---|---:|---:|---:|---:|---:|---:|
+  | pretrained | 0.547 (34 wins, 22 losses) | 72 | 39 | 29 | 62 of those 68 | 4 |
+  | after self-play | 0.836 (105 wins, 19 losses) | 4 | 2 | 1 | 0 of those 3 | 1 |
+
+  The pretrained network reached a position at least a minor piece ahead in 62 of 128 games and then repeated moves or ran out the 50-move rule. Had it won those, it would have scored 0.79. Self-play taught it to finish them, and that is nearly all of the gain against Stockfish: skill, and one that a set of single positions (the move-quality table above) does not measure. ChessBench positions carry no game history, so pretraining never shows the network a repetition.
+- The rematches also show the spread of the match itself: 0.547 and 0.836 here against 0.559 and 0.801 two days earlier, same weights and settings.
+- For "how much stronger is one network than another" the direct match is the measure; the Stockfish levels weight the ability to convert heavily.
+
 Still open:
 
 1. **Trees that store only the legal moves** (at most 218 in chess) instead of all 4,672. Writing priors and legal moves is now about 12% of a search when synced.

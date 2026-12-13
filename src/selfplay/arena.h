@@ -17,8 +17,10 @@ struct MatchResult {
 
 // Play `num_games` games in parallel. Returns +1 / 0 / -1 per game for `first`. The games
 // begin at `start` (`first` to move) or at the starting position.
+// `end`, if given, receives the position each game ended in.
 std::vector<float> play_match(const BatchedGame& game, const Agent& first, const Agent& second,
-                              int num_games, const std::optional<State>& start = std::nullopt);
+                              int num_games, const std::optional<State>& start = std::nullopt,
+                              State* end = nullptr);
 
 // `agent` against `opponent`, half the games with each side moving first. `start` holds
 // `num_games / 2` positions; each is played once with each side to move.
