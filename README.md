@@ -29,6 +29,16 @@ mlx-alpha-zero-0.1.0-macos-arm64/bin/maz play chess --checkpoint chess.safetenso
 | After pretraining (6 hours) | 0.820 | 0.559 | 0.336 |
 | After self-play (8 hours in all) | 0.977 | 0.801 | 0.477 |
 
+The same weights get stronger with more search (128 games per cell, December 14, 2026):
+
+| Simulations | vs Stockfish 1600 | vs Stockfish 2000 |
+|---:|---:|---:|
+| 128 | 0.801 | 0.477 |
+| 256 | 0.855 | 0.547 |
+| 512 | 0.887 | 0.734 |
+
+`maz play chess` and `maz uci` search 512 simulations a move, which takes 177 ms on the M5: for one game the search runs the considered root actions together, the same search in 142 steps instead of 511.
+
 The research code scored 0.550 against Stockfish 1600 after 8 hours of pretraining on the same machine. Without search the network scores 0.164 against Stockfish 1600.
 
 What made the difference is speed: a 32-simulation search over 256 chess positions went from 311 ms to 120 ms, and self-play from 1.75 to 11.7 games per second. [docs/measurements.md](docs/measurements.md) has every measurement, including what was tried and dropped.
