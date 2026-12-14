@@ -9,13 +9,13 @@ AlphaZero-style self-play training in C++ on [MLX](https://github.com/ml-explore
 
 ## Play it
 
-On an Apple Silicon Mac with macOS 26.2 or later, download the [v0.1.0 release](https://github.com/natsu0529/MLX-alpha-zero/releases/tag/v0.1.0) (78 MB, MLX included) and its chess weights (4.3 MB):
+On an Apple Silicon Mac with macOS 26.2 or later, download the [v0.2.0 release](https://github.com/natsu0529/MLX-alpha-zero/releases/tag/v0.2.0) (78 MB, MLX included) and its chess weights (4.3 MB):
 
 ```sh
-curl -LO https://github.com/natsu0529/MLX-alpha-zero/releases/download/v0.1.0/mlx-alpha-zero-0.1.0-macos-arm64.tar.gz
-curl -LO https://github.com/natsu0529/MLX-alpha-zero/releases/download/v0.1.0/chess.safetensors
-tar -xzf mlx-alpha-zero-0.1.0-macos-arm64.tar.gz
-mlx-alpha-zero-0.1.0-macos-arm64/bin/maz play chess --checkpoint chess.safetensors
+curl -LO https://github.com/natsu0529/MLX-alpha-zero/releases/download/v0.2.0/mlx-alpha-zero-0.2.0-macos-arm64.tar.gz
+curl -LO https://github.com/natsu0529/MLX-alpha-zero/releases/download/v0.2.0/chess.safetensors
+tar -xzf mlx-alpha-zero-0.2.0-macos-arm64.tar.gz
+mlx-alpha-zero-0.2.0-macos-arm64/bin/maz play chess --checkpoint chess.safetensors
 ```
 
 `maz uci --checkpoint chess.safetensors` runs the same network as an engine for UCI GUIs. The weights are the ones measured below, trained on ChessBench by Google DeepMind (CC BY 4.0). The release page has the checksums.
