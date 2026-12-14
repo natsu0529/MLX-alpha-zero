@@ -16,6 +16,8 @@ bool use_search_kernels();
 Agent puct_agent(const BatchedGame& game, Evaluator evaluator, int num_simulations);
 
 // Plays the Gumbel search action without noise, i.e. deterministically (`arena.gumbel_agent`).
+// For up to four games it searches the considered root actions together (`root_parallel`),
+// which gives the same action sooner.
 Agent gumbel_agent(const BatchedGame& game, Evaluator evaluator, int num_simulations,
                    bool improved_nonroot = false);
 

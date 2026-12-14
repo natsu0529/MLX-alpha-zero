@@ -26,6 +26,13 @@ struct GumbelOptions {
   mx::Dtype dtype = mx::float32;  // float64 only on the CPU
   bool use_kernels = false;       // fused Metal descent (PUCT only) and backup
   bool improved_nonroot = false;  // the paper's deterministic rule below the root
+  // Search the considered root actions together: every root action gets a tree of its
+  // own, and one step runs a simulation in each tree that is due one. The simulations and
+  // the result are the same as without it (the root value can differ in its last bits),
+  // in 142 steps instead of 511 for 512 simulations. Each step evaluates `max_considered`
+  // positions per root, so this is faster for a few roots and slower for many. PUCT below
+  // the root only.
+  bool root_parallel = false;
 };
 
 // Search with `num_simulations` evaluations per tree; the first expands the root.

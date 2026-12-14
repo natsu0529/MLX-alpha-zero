@@ -29,6 +29,10 @@ Agent gumbel_agent(const BatchedGame& game, Evaluator evaluator, int num_simulat
     GumbelOptions options;
     options.use_kernels = use_search_kernels();
     options.improved_nonroot = improved_nonroot;
+    // The same result in fewer steps when a few games use little of the GPU: 512
+    // simulations of one chess position take 177 ms instead of 563 ms. From 16 games on
+    // it is slower.
+    options.root_parallel = batch <= 4 && !improved_nonroot;
     auto result = gumbel_search(game, state, evaluator, num_simulations,
                                 mx::zeros({batch, game.num_actions()}), std::nullopt, options);
     return result.action;

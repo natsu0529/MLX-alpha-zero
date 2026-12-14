@@ -8,10 +8,12 @@
 
 #include "app/args.h"
 #include "app/commands.h"
+#include "core/profile.h"
 #include "games/chess/chess.h"
 #include "games/connect4/connect4.h"
 #include "games/othello/othello.h"
 #include "nn/network.h"
+#include "search/gumbel.h"
 #include "training/agents.h"
 #include "training/chess_training.h"
 #include "training/edax.h"
@@ -348,6 +350,78 @@ int match_command(int argc, char** argv) {
                   << draws.agent_ahead << " of those " << draws.repetition + draws.fifty << "), "
                   << draws.insufficient << " insufficient material, " << draws.stalemate
                   << " stalemate" << std::endl;
+    }
+  }
+  return 0;
+}
+
+// Where the time of one Gumbel search goes: `--repeats` searches without profiling for
+// the time, then as many with a wait after every phase for the shares.
+int profile_command(int argc, char** argv) {
+  if (argc < 3 || std::string(argv[2]) != "chess") throw UsageError("profile chess --checkpoint W [options]");
+  Args a(argc, argv, 3);
+  auto checkpoint = a.maybe_str("checkpoint");
+  if (!checkpoint) throw UsageError("--checkpoint is required");
+  auto simulations = a.integers("simulations", {128});
+  int batch = a.integer("batch", 256);
+  int plies = a.integer("plies", 30);
+  int repeats = a.integer("repeats", 3);
+  uint64_t seed = a.integer("seed", 0);
+  std::string backend = a.str("inference", "auto");
+  bool root_parallel = a.flag("root-parallel");
+  a.finish();
+
+  Chess game;
+  auto net = AlphaZeroNet::from_file(*checkpoint, game.observation_shape());
+  net.eval();
+  NetEvaluator inference(game, net, backend);
+  auto evaluator = inference.evaluator();
+  auto state = random_openings(game, batch, plies, seed);
+  auto [done, value] = game.terminal(state);
+  int finished = mx::sum(done).item<int>();
+  if (finished) throw UsageError(std::to_string(finished) + " of the positions are finished games; use fewer --plies");
+  GumbelOptions options;
+  options.use_kernels = use_search_kernels();
+  options.root_parallel = root_parallel;
+  auto noise = mx::zeros({batch, game.num_actions()});
+  auto search = [&](int sims) {
+    auto result = gumbel_search(game, state, evaluator, sims, noise, std::nullopt, options);
+    mx::eval({result.action, result.improved_policy, result.visit_counts, result.root_value});
+  };
+
+  std::cout << batch << " chess positions after " << plies << " random plies, kernels "
+            << (options.use_kernels ? "on" : "off")
+            << (root_parallel ? ", one tree per considered root action" : "") << std::endl;
+  search(static_cast<int>(simulations.front()));  // compiles the kernels and the graph
+  for (long sims : simulations) {
+    double best = 1e30;
+    for (int i = 0; i < repeats; ++i) {
+      auto began = std::chrono::steady_clock::now();
+      search(static_cast<int>(sims));
+      best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+    }
+    std::map<std::string, std::vector<double>> runs;
+    std::vector<std::string> order;
+    for (int i = 0; i < repeats; ++i) {
+      profile::start(true);
+      search(static_cast<int>(sims));
+      for (const auto& [phase, seconds] : profile::seconds()) {
+        if (!runs.count(phase)) order.push_back(phase);
+        runs[phase].push_back(seconds);
+      }
+      profile::start(false);
+    }
+    double total = 0;
+    for (auto& [phase, seconds] : runs) total += *std::min_element(seconds.begin(), seconds.end());
+    char line[256];
+    std::snprintf(line, sizeof line, "%ld simulations: %.0f ms (%.2f ms per simulation), best of %d; %.0f ms with a wait after every phase",
+                  sims, best * 1e3, best * 1e3 / sims, repeats, total * 1e3);
+    std::cout << line << std::endl;
+    for (const auto& phase : order) {
+      double seconds = *std::min_element(runs[phase].begin(), runs[phase].end());
+      std::snprintf(line, sizeof line, "  %-40s %8.1f ms  %5.1f%%  %6.3f ms per simulation",
+                    phase.c_str(), seconds * 1e3, 100 * seconds / total, seconds * 1e3 / sims);
+      std::cout << line << std::endl;
     }
   }
   return 0;

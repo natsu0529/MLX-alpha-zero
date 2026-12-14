@@ -1,5 +1,7 @@
 #include "nn/mps_net.h"
 
+#include "core/profile.h"
+
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <MetalPerformanceShadersGraph/MetalPerformanceShadersGraph.h>
@@ -160,7 +162,11 @@ std::pair<mx::array, mx::array> MpsNet::operator()(const mx::array& observations
 }
 
 Evaluator mps_evaluator(const BatchedGame& game, MpsNet& net) {
-  return [&game, &net](const State& state) { return net(game.observe(state)); };
+  return [&game, &net](const State& state) {
+    auto observations = game.observe(state);
+    profile::mark("observation", {observations});
+    return net(observations);
+  };
 }
 
 }  // namespace maz

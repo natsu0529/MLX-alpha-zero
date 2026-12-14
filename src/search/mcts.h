@@ -58,9 +58,11 @@ struct Tree {
   mx::array rows;        // (B,) int32, arange(B)
 };
 
-// Checks the arguments and allocates a tree with `num_nodes` nodes per root.
+// Checks the arguments and allocates a tree with `num_nodes` nodes per root. A finished
+// game as a root is an error unless `allow_terminal`: such a tree only ever has its root,
+// which every simulation evaluates again.
 Tree new_tree(const BatchedGame& game, const State& root, int num_nodes, mx::Dtype dtype,
-              bool use_kernels);
+              bool use_kernels, bool allow_terminal = false);
 
 // Selects the action at `node` (B,) below the root, (B,) int32.
 using InteriorAction = std::function<mx::array(const mx::array& node)>;
@@ -68,10 +70,19 @@ using InteriorAction = std::function<mx::array(const mx::array& node)>;
 // Runs simulation `sim` in every tree; simulation 0 expands the root. `root_action`
 // (B,) int32 overrides PUCT selection at the root where it is >= 0. Returns the value the
 // leaf was evaluated to, for the player to move at the leaf.
+//
+// With `active` (B,) bool, only those trees change; the others are left as they were (their
+// slot `sim` stays unused) and their returned value means nothing. A tree whose root has
+// not been expanded yet expands it, at any `sim`.
 mx::array simulate(const BatchedGame& game, Tree& tree, int sim, const Evaluator& evaluator,
                    double c_puct, mx::Dtype dtype, bool use_kernels,
                    const std::optional<mx::array>& root_action = std::nullopt,
-                   const InteriorAction& interior_action = nullptr);
+                   const InteriorAction& interior_action = nullptr,
+                   const std::optional<mx::array>& active = std::nullopt);
+
+// Priors (B, A) renormalized over the legal actions (uniform if they sum to 0), and all
+// zero where `expand` (B,) is false.
+mx::array legal_priors(const mx::array& priors, const mx::array& legal, const mx::array& expand);
 
 // (visits, q) of the given children (B, A); unvisited children have q = 0.
 std::pair<mx::array, mx::array> child_stats(const Tree& tree, const mx::array& children);

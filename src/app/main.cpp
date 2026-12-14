@@ -19,6 +19,7 @@ commands:
   train connect4|othello|chess   Gumbel self-play training (the research runner)
   pretrain DATA.npz ...          supervised chess pretraining (ChessBench / Lichess records)
   match chess|othello            score a checkpoint against Stockfish or Edax levels
+  profile chess                  time the phases of one Gumbel search
   play chess|othello             play a checkpoint in the terminal
   uci                            run a chess checkpoint as a UCI engine
 
@@ -43,6 +44,7 @@ int main(int argc, char** argv) {
     if (command == "train") return train_command(argc, argv);
     if (command == "pretrain") return pretrain_command(argc, argv);
     if (command == "match") return match_command(argc, argv);
+    if (command == "profile") return profile_command(argc, argv);
     if (command == "play") return play_command(argc, argv);
     if (command == "uci") return uci_command(argc, argv);
     std::cerr << "unknown command " << command << "\n" << kUsage;

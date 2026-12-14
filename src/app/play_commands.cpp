@@ -167,7 +167,7 @@ int play_command(int argc, char** argv) {
   Args a(argc, argv, 3);
   std::string checkpoint = a.str("checkpoint", a.positionals().empty() ? "" : a.positionals()[0]);
   if (checkpoint.empty()) throw UsageError("give the weights as PATH or --checkpoint");
-  int simulations = a.integer("simulations", name == "chess" ? 128 : 32);
+  int simulations = a.integer("simulations", name == "chess" ? 512 : 32);
   if (simulations < 1) throw UsageError("--simulations must be positive");
   if (name == "othello") {
     std::string color = a.str("color", "black");
@@ -190,7 +190,7 @@ int uci_command(int argc, char** argv) {
   Args a(argc, argv, 2);
   std::string checkpoint = a.str("checkpoint", a.positionals().empty() ? "" : a.positionals()[0]);
   if (checkpoint.empty()) throw UsageError("give the weights as PATH or --checkpoint");
-  int simulations = a.integer("simulations", 128);
+  int simulations = a.integer("simulations", 512);
   a.finish();
   Chess game;
   auto net = AlphaZeroNet::from_file(checkpoint, game.observation_shape());

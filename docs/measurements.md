@@ -194,6 +194,105 @@ Self-play weights against their own pretrained weights, 128 simulations each:
 - The rematches also show the spread of the match itself: 0.547 and 0.836 here against 0.559 and 0.801 two days earlier, same weights and settings.
 - For "how much stronger is one network than another" the direct match is the measure; the Stockfish levels weight the ability to convert heavily.
 
+## Long pretraining, half an hour of self-play (December 14, 2026, M5)
+
+`PRETRAIN_MINUTES=450 SELFPLAY_MINUTES=30 EVAL_EVERY=100 BASELINE=checkpoints/overnight/chess.safetensors`: 707,458 pretraining steps, then 14,513 self-play games at 11.9 games per second. 64×6. One run. `BASELINE` adds 256-game matches against the 6 + 2 weights (v0.1.0), 128 simulations each.
+
+| Weights | vs Stockfish 1320 | vs Stockfish 1600 | vs Stockfish 2000 | vs the 6 + 2 weights |
+|---|---:|---:|---:|---:|
+| After pretraining (7.5 hours) | 0.793 | 0.551 | 0.363 | 0.459 (53 wins, 129 draws, 74 losses) |
+| After self-play (8 hours in all) | 0.973 | 0.746 | 0.477 | 0.508 (88 wins, 84 draws, 84 losses) |
+| For comparison: 6 + 2 | 0.977 | 0.801, 0.836 | 0.477 | – |
+
+- **The split does not matter.** 7.5 + 0.5 is level with 6 + 2 in the direct match, and 4 + 4 was within the noise against Stockfish. Three nights of 64×6 with 0.5, 2 and 4 hours of self-play end at the same strength.
+- **Half an hour of self-play is enough to learn to finish games.** Against Stockfish 1600 the pretrained weights drew 71 games, 62 of them at least a piece up; after 30 minutes of self-play, 9 draws, 2 of them a piece up. The 32-simulation score against Stockfish 1600 went from 0.305 to 0.586 in the first 5.4 minutes of self-play (2,487 games).
+- **Pretraining past six hours adds little:** held-out move accuracy 0.4633 and policy loss 1.695 after 7.5 hours, against 0.4615 and 1.713 after 6.
+- The pretrained weights lose to the 6 + 2 weights (0.459) for the same reason they draw Stockfish: 65 of their 112 draws by repetition or the 50-move rule came a piece up.
+
+For 64×6 the eight hours are not what limits the result any more. From the 96×10 night: at the same number of simulations the larger network scored 0.572 against 64×6, and with half the simulations 0.377, so in that match halving the search cost about 140 Elo and the better network gained about 50.
+
+## Simulations and strength (December 14, 2026, M5)
+
+The v0.1.0 weights (64×6) at different simulation counts. No training. One match each.
+
+Against itself at 128 simulations, 256 games:
+
+| Simulations | Score | Wins, draws, losses | Elo against 128 |
+|---:|---:|---|---:|
+| 32 | 0.098 | 8, 34, 214 | −386 |
+| 64 | 0.312 | 44, 72, 140 | −137 |
+| 256 | 0.672 | 134, 76, 46 | +125 |
+| 512 | 0.881 | 209, 33, 14 | +348 |
+
+Against Stockfish, 128 games each (the 128-simulation row is from the overnight run and its repeat):
+
+| Simulations | vs Stockfish 1600 | vs Stockfish 2000 | Time for the 2000 match |
+|---:|---:|---:|---:|
+| 128 | 0.801, 0.836 | 0.477 | 289 s |
+| 256 | 0.855 | 0.547 | 414 s |
+| 512 | 0.887 | 0.734 (84 wins, 20 draws, 24 losses) | 746 s |
+
+- **Doubling the search is worth more than anything tried in training.** Self-play added about 50 Elo and the 96×10 network about 50; one doubling of simulations adds 125 or more against the same network, and against Stockfish 2000 four times the search moves the score from 0.477 to 0.734 (about 190 Elo).
+- **No plateau up to 512.** The step from 256 to 512 is as large as the one before it.
+- Matches against the same network overstate the gain: against Stockfish 2000 the first doubling gave about 50 Elo, not 125. With 128 games one score is uncertain by about 0.04.
+- The Mac slept from 12:33 to 13:22 during the 512-simulation self-match and the 256-simulation match against Stockfish 1600, so their wall-clock times (1,540 s and 1,959 s) are not search times and are left out.
+
+## Where the search time goes now (December 14, 2026, M5)
+
+`maz profile chess --checkpoint W --simulations 32 128 512 [--batch B]`: one Gumbel search over positions after 30 random plies, v0.1.0 weights (64×6), kernels on, on AC power with nothing else busy. Times are the best of three searches. The shares come from three more searches that wait for the GPU after every phase; those take about 1.4 times as long, because without the waits the CPU prepares the next phase while the GPU works.
+
+Time per simulation, by the number of positions searched together:
+
+| Positions | Time per simulation | Per position | Simulations per second, all positions |
+|---:|---:|---:|---:|
+| 1 | 1.04 ms | 1,040 µs | 960 |
+| 16 | 1.25 ms | 78 µs | 12,800 |
+| 256 | 3.72 ms | 14.5 µs | 68,800 |
+| 1,024 | 11.66 ms | 11.4 µs | 87,800 |
+
+256 positions, 128 simulations (3.72 ms per simulation; 5.28 ms with the waits):
+
+| Phase | Per simulation | Share |
+|---|---:|---:|
+| Network (MPSGraph float16) | 2.16 ms | 41% |
+| Rules step and the new node | 0.68 ms | 13% |
+| Priors and legal moves into the tree | 0.59 ms | 11% |
+| Legal moves and terminal check | 0.43 ms | 8% |
+| Descent kernel | 0.32 ms | 6% |
+| Root action kernel | 0.31 ms | 6% |
+| Observation | 0.26 ms | 5% |
+| Backup | 0.24 ms | 5% |
+| Leaf state | 0.20 ms | 4% |
+| Tree allocation, root setup, final policy | 0.10 ms | 2% |
+
+- **One game alone uses a seventieth of the GPU.** A simulation costs 1.04 ms for one position and 3.72 ms for 256. With one position every phase takes 0.2–0.4 ms whatever it does (the network 0.42 ms), which is the cost of one round trip to the GPU, nine times per simulation. `maz play` and `maz uci` search one game, so they get 960 simulations per second where the machine can do 68,800.
+- **With 256 games the network is the largest part and already runs at the GPU's speed for 64 channels.** 2.16 ms inside the search against 2.2 ms on its own (5.9 TFLOPS). The other phases add up to 3.1 ms when each is waited for and to about 1.6 ms when they overlap with the network.
+- **Writing a new node gets slower as the tree grows:** 0.37, 0.68 and 2.04 ms per simulation at 32, 128 and 512 simulations (with the waits). Without the waits the whole simulation goes from 3.64 to 3.72 to 4.03 ms.
+- **1,024 positions are only 1.27 times as fast per position as 256,** and the tree arrays for 128 simulations then take 5.5 GB.
+
+## One tree per considered root action (December 14, 2026, M5)
+
+`GumbelOptions::root_parallel`: the subtrees below the considered root actions share no nodes, so each gets a tree of its own (the root's child as that tree's root) and one step runs a simulation in every tree that is due one. Where the schedule gives every action with some number of visits one more, they run together. In the first round after the considered actions are halved, the scores change with each simulation and decide which half goes on, so those run one at a time. For 512 simulations and 16 considered actions that is 142 steps instead of 511, and for 128 simulations 52 instead of 127.
+
+It runs the same simulations. In float64 it gives the oracle's visit counts, actions and improved policy; the root value is a sum in another order. On chess with the kernels it gives the single tree's visit counts and actions at 16, 32 and 128 simulations after 4, 40 and 90 random plies.
+
+One Gumbel search, v0.1.0 weights, best of three (`maz profile chess --root-parallel`):
+
+| Positions | Simulations | Single tree | One tree per root action |
+|---:|---:|---:|---:|
+| 1 | 128 | 135 ms | 63 ms |
+| 1 | 512 | 563 ms | 177 ms |
+| 4 | 128 | 152 ms | 90 ms |
+| 4 | 512 | 626 ms | 251 ms |
+| 16 | 128 | 164 ms | 190 ms |
+| 16 | 512 | 689 ms | 531 ms |
+| 64 | 128 | 233 ms | 719 ms |
+| 64 | 512 | 1,005 ms | 3,081 ms |
+
+Every step evaluates 16 positions per root, also for the actions that were halved away, so it only pays while the GPU is mostly idle. `gumbel_agent` uses it for up to four games: `maz play`, `maz uci`. Self-play and matches (128 or 256 games) keep the single tree.
+
+`maz play chess` and `maz uci` now search 512 simulations by default instead of 128: 177 ms a move, against 135 ms for 128 simulations before.
+
 Still open:
 
 1. **Trees that store only the legal moves** (at most 218 in chess) instead of all 4,672. Writing priors and legal moves is now about 12% of a search when synced.

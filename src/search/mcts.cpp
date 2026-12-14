@@ -5,6 +5,7 @@
 #include <memory>
 #include <stdexcept>
 
+#include "core/profile.h"
 #include "search/kernels.h"
 
 namespace maz {
@@ -16,6 +17,12 @@ namespace {
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
 // The shape of x without its first two axes.
+std::vector<mx::array> values_of(const State& state) {
+  std::vector<mx::array> out;
+  for (const auto& [key, value] : state) out.push_back(value);
+  return out;
+}
+
 mx::Shape trailing(const mx::array& x) { return mx::Shape(x.shape().begin() + 2, x.shape().end()); }
 
 // (B, rest...) -> (B, 1, ..., 1, rest...) with `ones` unit axes after the batch axis: the
@@ -155,20 +162,20 @@ std::vector<mx::array> legal_priors_impl(const std::vector<mx::array>& inputs) {
   return {mx::where(mx::expand_dims(expand, 1), normalized, mx::array(0))};
 }
 
-mx::array legal_priors(const mx::array& priors, const mx::array& legal, const mx::array& expand) {
-  static const auto compiled = mx::compile(legal_priors_impl);
-  return compiled({priors, legal, expand})[0];
-}
-
 mx::array evaluate_and_expand(const BatchedGame& game, Tree& tree, const mx::array& leaf,
                               const State& leaf_state, const Evaluator& evaluator,
-                              mx::Dtype dtype) {
+                              mx::Dtype dtype, const std::optional<mx::array>& active) {
   const auto& rows = tree.rows;
   auto [legal, done, terminal_value] = game.legal_and_terminal(leaf_state);
+  profile::mark("legal moves and terminal check", {legal, done, terminal_value});
   auto [priors, values] = evaluator(leaf_state);
+  profile::mark("network", {priors, values});
   auto value = mx::where(done, mx::astype(terminal_value, dtype), mx::astype(values, dtype));
 
   auto expand = mx::logical_not(done);
+  // An inactive tree's leaf can be a node that is expanded already; writing nothing
+  // leaves it as it is.
+  if (active) expand = mx::logical_and(expand, *active);
   auto new_prior = legal_priors(mx::astype(priors, dtype), legal, expand);
 
   // A leaf is either new or terminal, so an expanded leaf still has all-zero prior and
@@ -198,6 +205,11 @@ void backup(Tree& tree, const mx::array& leaf, mx::array value) {
 }
 
 }  // namespace
+
+mx::array legal_priors(const mx::array& priors, const mx::array& legal, const mx::array& expand) {
+  static const auto compiled = mx::compile(legal_priors_impl);
+  return compiled({priors, legal, expand})[0];
+}
 
 mx::array at_node(const mx::array& x, const mx::array& rows, const mx::array& index) {
   mx::Shape slice_sizes{1, 1};
@@ -232,12 +244,14 @@ std::vector<mx::array> Tree::arrays() const {
 }
 
 Tree new_tree(const BatchedGame& game, const State& root, int num_nodes, mx::Dtype dtype,
-              bool use_kernels) {
+              bool use_kernels, bool allow_terminal) {
   if (use_kernels && (dtype != mx::float32 || !kernels::is_available()))
     throw std::invalid_argument("use_kernels needs float32 and the Metal GPU device");
   if (num_nodes < 1) throw std::invalid_argument("num_simulations must be at least 1");
-  auto [done, value] = game.terminal(root);
-  if (mx::any(done).item<bool>()) throw std::invalid_argument("cannot search from a terminal state");
+  if (!allow_terminal) {
+    auto [done, value] = game.terminal(root);
+    if (mx::any(done).item<bool>()) throw std::invalid_argument("cannot search from a terminal state");
+  }
   int batch = root.begin()->second.shape(0);
   return Tree(root, batch, num_nodes, game.num_actions(), dtype);
 }
@@ -245,9 +259,13 @@ Tree new_tree(const BatchedGame& game, const State& root, int num_nodes, mx::Dty
 mx::array simulate(const BatchedGame& game, Tree& tree, int sim, const Evaluator& evaluator,
                    double c_puct, mx::Dtype dtype, bool use_kernels,
                    const std::optional<mx::array>& root_action,
-                   const InteriorAction& interior_action) {
+                   const InteriorAction& interior_action, const std::optional<mx::array>& active) {
   const auto& rows = tree.rows;
   int b = rows.shape(0);
+  // Without a new parent a tree creates no node.
+  auto only_active = [&](const mx::array& new_parent) {
+    return active ? mx::where(*active, new_parent, mx::array(-1)) : new_parent;
+  };
   mx::array leaf = mx::zeros({b}, mx::int32);
   if (sim > 0) {
     if (use_kernels && !interior_action) {
@@ -257,20 +275,32 @@ mx::array simulate(const BatchedGame& game, Tree& tree, int sim, const Evaluator
       // Running the walk on its own drops its references to the tree arrays, so the
       // writes below can update them in place instead of copying them.
       mx::eval({node, new_parent, new_action});
-      leaf = add_node(game, tree, sim, node, new_parent, new_action);
+      profile::mark("descent kernel", {node, new_parent, new_action});
+      leaf = add_node(game, tree, sim, node, only_active(new_parent), new_action);
     } else {
       auto walk = descend(tree, c_puct, root_action, interior_action);
-      leaf = add_node(game, tree, sim, walk.node, walk.new_parent, walk.new_action);
+      leaf = add_node(game, tree, sim, walk.node, only_active(walk.new_parent), walk.new_action);
     }
   }
+  if (profile::enabled() && sim > 0) {
+    auto written = values_of(tree.states);
+    written.insert(written.end(), {tree.children, tree.parent, leaf});
+    profile::mark("rules step and the new node", written);
+  }
   auto leaf_state = state_at(tree, leaf);
-  auto value = evaluate_and_expand(game, tree, leaf, leaf_state, evaluator, dtype);
+  if (profile::enabled()) profile::mark("leaf state", values_of(leaf_state));
+  auto value = evaluate_and_expand(game, tree, leaf, leaf_state, evaluator, dtype, active);
+  // A walk from leaf -1 visits nothing.
+  if (active) leaf = mx::where(*active, leaf, mx::array(-1));
+  profile::mark("priors and legal moves into the tree",
+                {tree.prior, tree.legal, tree.expanded, value});
   if (use_kernels) {
     std::tie(tree.visits, tree.value_sum) =
         kernels::backup(tree.parent, tree.visits, tree.value_sum, leaf, value);
   } else {
     backup(tree, leaf, value);
   }
+  profile::mark("backup", {tree.visits, tree.value_sum});
   // Not waiting here leaves one wait per simulation (for the walk) on the kernel path.
   auto pending = tree.arrays();
   pending.push_back(value);

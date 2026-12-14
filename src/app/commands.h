@@ -6,6 +6,7 @@ namespace maz::app {
 int train_command(int argc, char** argv);
 int pretrain_command(int argc, char** argv);
 int match_command(int argc, char** argv);
+int profile_command(int argc, char** argv);
 int play_command(int argc, char** argv);
 int uci_command(int argc, char** argv);
 
