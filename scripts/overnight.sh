@@ -16,6 +16,10 @@ BLOCKS=${BLOCKS:-6}
 # at about the search time of 64x6 with 128.
 SIMULATIONS=${SIMULATIONS:-128}
 GAMES=${GAMES:-128}
+# Weights of an earlier night to play the result against, 128 simulations each: the
+# measure of which network is stronger. The Stockfish levels mostly reward finishing won games.
+BASELINE=${BASELINE:-}
+BASELINE_GAMES=${BASELINE_GAMES:-256}
 EVAL_EVERY=${EVAL_EVERY:-400}
 mkdir -p "$OUT"
 exec > >(tee -a "$OUT/run.log") 2>&1
@@ -39,9 +43,16 @@ echo "=== $(date) self-play from the pretrained weights, half of each batch from
 for weights in pretrained chess; do
   echo "=== $(date) $weights against Stockfish"
   ./build/maz match chess --checkpoint "$OUT/$weights.safetensors" --simulations $SIMULATIONS \
-    --levels 1320 1600 2000 --games "$GAMES"
+    --levels 1320 1600 2000 --games "$GAMES" --endings
 done
 echo "=== $(date) self-play weights against the pretrained weights, 128 simulations each"
 ./build/maz match chess --checkpoint "$OUT/chess.safetensors" --simulations 128 --no-policy \
-  --opponent "$OUT/pretrained.safetensors" --opponent-simulations 128 --games "$GAMES"
+  --opponent "$OUT/pretrained.safetensors" --opponent-simulations 128 --games "$GAMES" --endings
+if [ -n "$BASELINE" ]; then
+  for weights in pretrained chess; do
+    echo "=== $(date) $weights against $BASELINE, 128 simulations each"
+    ./build/maz match chess --checkpoint "$OUT/$weights.safetensors" --simulations 128 --no-policy \
+      --opponent "$BASELINE" --opponent-simulations 128 --games "$BASELINE_GAMES" --endings
+  done
+fi
 echo "=== $(date) done"
